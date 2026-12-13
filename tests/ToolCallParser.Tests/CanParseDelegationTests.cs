@@ -10,7 +10,7 @@ namespace ToolCallParser.Tests;
 /// </summary>
 public class CanParseDelegationTests
 {
-    private static JsonElement El(string json) => JsonDocument.Parse(json).RootElement;
+    private static JsonElement El(string json) => JsonElement.Parse(json);
 
     [Fact]
     public void EachParser_RecognizesItsOwnCanonicalFormat()

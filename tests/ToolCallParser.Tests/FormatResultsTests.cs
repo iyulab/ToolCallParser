@@ -13,7 +13,7 @@ public class FormatResultsTests
     private static JsonElement Format(Provider provider, ToolCallResult result)
     {
         var json = ToolCallParserFactory.GetParser(provider).FormatResults([result]);
-        return JsonDocument.Parse(json).RootElement;
+        return JsonElement.Parse(json);
     }
 
     [Fact]
