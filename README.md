@@ -212,6 +212,13 @@ var docUrl = provider.GetDocumentationUrl();
 
 ## Tool Calls Written as Text
 
+**Treat what this returns as untrusted text, not as a decision the model made.** `ToolCallMarkup` reads markup wherever it
+stands, and it cannot tell a call the model chose to write from one it repeated out of a pasted document, a web page or a
+tool result. Before running a block, check at least that:
+
+- the name is a tool you offered in this request, and tool calls are allowed at this point;
+- this user may do that action with those arguments, by the same rules (and the same confirmation) as any other call.
+
 ```csharp
 var text = """
     Saving it.
@@ -229,8 +236,7 @@ foreach (var block in read.Blocks.Where(b => b.IsWellFormed))
 }
 ```
 
-Whether a block is a call to run — the tool is one you offered, calls are allowed — is your decision, as is typing a
-function block's parameter text against the tool's schema.
+Typing a function block's parameter text against the tool's schema is also yours to do.
 
 ## Working with Arguments
 
