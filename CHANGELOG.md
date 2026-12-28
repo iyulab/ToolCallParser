@@ -4,6 +4,21 @@ All notable changes to this project are documented in this file. Versions follow
 [Semantic Versioning](https://semver.org/); while the major version is 0, a minor release may contain
 breaking changes, and each one is marked **Breaking** with a migration note.
 
+## [Unreleased]
+
+### Added
+- **Calls of OpenAI custom tools are read.** `tool_calls` entries of type `custom` and Responses `custom_tool_call` items give the text in
+  `ToolCall.CustomInput`, and as `{"input": "…"}` in `Arguments`. Before, `HasToolCalls` said yes and `Parse` left the call out.
+- **`ToolCall.HasGeneratedId`** says that the response carried no id and `Id` was made here.
+
+### Changed
+- **Breaking: Gemini (`generateContent`) call ids are kept and sent back.** `Parse` returns `functionCall.id` instead of a generated id, and
+  `FormatResults` writes `ToolCallId` as `functionResponse.id` unless it is a generated one. With two calls of one tool, Gemini paired results with
+  calls by order before. Migration: pass `ToolCall.Id` to `ToolCallResult`; leave `ToolCallId` empty if you have no id of Gemini's.
+- **Breaking: a `tool_calls` entry of a type this library does not know is a `FormatException`** naming the call and the type; it was left out
+  silently. Migration: catch `FormatException` where you already do for unreadable arguments.
+- **Generated ids begin with `call_local_`** for every provider (Bedrock: before `tooluse_`).
+
 ## [0.7.0] - 2026-10-19
 
 ### Added

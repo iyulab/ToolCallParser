@@ -14,11 +14,15 @@ public sealed record ToolCall
     public static JsonSerializerOptions DefaultArgumentOptions { get; } = new(JsonSerializerDefaults.Web);
 
     /// <summary>
-    /// Unique identifier for this tool call.
-    /// For OpenAI, this is the tool_call id.
-    /// For Anthropic, this is generated from the tool_use block id.
+    /// The id the provider gave the call, to be sent back with its result. A response without one gets a generated id,
+    /// so that calls can still be told apart in your own code; see <see cref="HasGeneratedId"/>.
     /// </summary>
     public required string Id { get; init; }
+
+    /// <summary>
+    /// Whether <see cref="Id"/> was made here because the response carried none. The provider has never seen such an id.
+    /// </summary>
+    public bool HasGeneratedId => IsGeneratedId(Id);
 
     /// <summary>
     /// The name of the tool/function being called.
@@ -26,9 +30,16 @@ public sealed record ToolCall
     public required string Name { get; init; }
 
     /// <summary>
-    /// The arguments for the tool call as a JSON string.
+    /// The arguments for the tool call as a JSON object text. For a call of a custom tool, whose input is plain text, this
+    /// is <c>{"input": "…"}</c>; <see cref="CustomInput"/> has the text itself.
     /// </summary>
     public required string Arguments { get; init; }
+
+    /// <summary>
+    /// The text the model passed to a custom tool (OpenAI <c>type: "custom"</c>, Responses <c>custom_tool_call</c>);
+    /// <c>null</c> for a call with JSON arguments.
+    /// </summary>
+    public string? CustomInput { get; init; }
 
     /// <summary>
     /// Gets the arguments as a JsonDocument.
@@ -69,6 +80,13 @@ public sealed record ToolCall
         using var doc = GetArgumentsAsJson();
         return doc.RootElement.TryGetProperty(name, out _);
     }
+
+    private const string GeneratedIdPrefix = "call_local_";
+
+    /// <summary>An id for a call whose response carried none, recognisable as such after it was stored and read back.</summary>
+    internal static string NewGeneratedId() => $"{GeneratedIdPrefix}{Guid.NewGuid():N}"[..29];
+
+    internal static bool IsGeneratedId(string id) => id.StartsWith(GeneratedIdPrefix, StringComparison.Ordinal);
 }
 
 /// <summary>

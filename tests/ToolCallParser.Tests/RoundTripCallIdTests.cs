@@ -134,24 +134,43 @@ public class RoundTripCallIdTests
         Assert.Equal(testCase.ExpectedId, testCase.ReadId(doc.RootElement));
     }
 
+    private const string TwoGeminiCalls = """
+        {"candidates":[{"content":{"role":"model","parts":[
+          {"functionCall":{"name":"get_weather","args":{"city":"Paris"},"id":"call_8247562144084677275"}},
+          {"functionCall":{"name":"get_weather","args":{"city":"Rome"},"id":"call_8247562144084676912"}}]}}]}
+        """;
+
     /// <summary>
-    /// generateContent is the documented exception: its <c>functionResponse</c> carries a name and a
-    /// response body but no call id, because the surface matches results to calls by name and order
-    /// rather than by id. Pinned so the absence stays a known vendor property instead of looking
-    /// like the defect this suite exists to catch.
+    /// Two calls of one tool: Gemini can only tell their results apart by the id, whatever order they are sent in.
     /// </summary>
     [Fact]
-    public void RoundTrip_GoogleGenerateContent_HasNoCallIdByDesign()
+    public void RoundTrip_GoogleGenerateContent_TiesEachResultToItsCall()
     {
         var parser = new GoogleToolCallParser();
+        var calls = parser.Parse(TwoGeminiCalls);
+        Assert.All(calls, c => Assert.False(c.HasGeneratedId));
 
-        var formatted = parser.FormatResults([ToolCallResult.Success("whatever", "ok", "get_weather")]);
+        var results = calls.Reverse().Select(c => ToolCallResult.Success(c.Id, c.GetArgument<string>("city")!, c.Name));
+        using var doc = JsonDocument.Parse(parser.FormatResults(results));
 
-        using var doc = JsonDocument.Parse(formatted);
+        var sent = doc.RootElement.EnumerateArray().Select(r => r.GetProperty("functionResponse")).ToDictionary(
+            r => r.GetProperty("id").GetString()!, r => r.GetProperty("response").GetProperty("result").GetString());
+        Assert.Equal("Paris", sent["call_8247562144084677275"]);
+        Assert.Equal("Rome", sent["call_8247562144084676912"]);
+    }
+
+    /// <summary>A model that gives no id gets none back: an id made here would name a call Gemini does not know.</summary>
+    [Fact]
+    public void RoundTrip_GoogleGenerateContent_DoesNotSendAnIdMadeHere()
+    {
+        var parser = new GoogleToolCallParser();
+        var call = Assert.Single(parser.Parse("""{"candidates":[{"content":{"parts":[{"functionCall":{"name":"get_weather","args":{}}}]}}]}"""));
+        Assert.True(call.HasGeneratedId);
+
+        using var doc = JsonDocument.Parse(parser.FormatResults([ToolCallResult.Success(call.Id, "ok", call.Name)]));
+
         var functionResponse = doc.RootElement[0].GetProperty("functionResponse");
-
         Assert.Equal("get_weather", functionResponse.GetProperty("name").GetString());
-        Assert.False(functionResponse.TryGetProperty("call_id", out _));
         Assert.False(functionResponse.TryGetProperty("id", out _));
     }
 }

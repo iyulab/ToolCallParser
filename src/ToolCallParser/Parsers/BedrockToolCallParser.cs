@@ -206,8 +206,8 @@ public sealed class BedrockToolCallParser : IToolCallParser
         }
 
         var id = element.TryGetObjectProperty("toolUseId", out var idElement)
-            ? idElement.GetString() ?? $"tooluse_{Guid.NewGuid():N}"[..29]
-            : $"tooluse_{Guid.NewGuid():N}"[..29];
+            ? idElement.GetString() ?? ToolCall.NewGeneratedId()
+            : ToolCall.NewGeneratedId();
 
         var arguments = "{}";
         if (element.TryGetObjectProperty("input", out var inputElement))

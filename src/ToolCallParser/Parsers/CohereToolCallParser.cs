@@ -247,8 +247,8 @@ public sealed class CohereToolCallParser : IToolCallParser
             }
 
             var id = element.TryGetObjectProperty("id", out var idElement)
-                ? idElement.GetString() ?? $"call_{Guid.NewGuid():N}"[..29]
-                : $"call_{Guid.NewGuid():N}"[..29];
+                ? idElement.GetString() ?? ToolCall.NewGeneratedId()
+                : ToolCall.NewGeneratedId();
 
             var arguments = "{}";
             if (functionElement.TryGetObjectProperty("arguments", out var argsElement))
@@ -269,7 +269,7 @@ public sealed class CohereToolCallParser : IToolCallParser
         // Cohere V1 format: { name, parameters }
         if (element.TryGetObjectProperty("name", out var directNameElement))
         {
-            var id = $"call_{Guid.NewGuid():N}"[..29];
+            var id = ToolCall.NewGeneratedId();
 
             var arguments = "{}";
             if (element.TryGetObjectProperty("parameters", out var paramsElement))
@@ -296,7 +296,7 @@ public sealed class CohereToolCallParser : IToolCallParser
             return null;
         }
 
-        var id = $"call_{Guid.NewGuid():N}"[..29];
+        var id = ToolCall.NewGeneratedId();
 
         var arguments = "{}";
         if (element.TryGetObjectProperty("tool_input", out var inputElement))

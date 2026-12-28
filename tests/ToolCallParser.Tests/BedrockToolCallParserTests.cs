@@ -214,7 +214,7 @@ public class BedrockToolCallParserTests
         var result = _parser.Parse(json);
 
         Assert.Single(result);
-        Assert.StartsWith("tooluse_", result[0].Id);
+        Assert.True(result[0].HasGeneratedId);
     }
 
     [Fact]

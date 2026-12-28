@@ -140,17 +140,21 @@ public sealed class GoogleToolCallParser : IToolCallParser
     /// <inheritdoc />
     public string FormatResults(IEnumerable<ToolCallResult> results)
     {
-        // Gemini expects functionResponse format
-        var functionResponses = results.Select(r => new
+        // The id ties a result to its call; without it Gemini pairs results with calls of the same name by order.
+        // An id made here means nothing to Gemini, so it is left out.
+        var functionResponses = results.Select(r =>
         {
-            functionResponse = new
+            var functionResponse = new Dictionary<string, object>
             {
-                name = r.ToolName ?? "",
-                response = new
-                {
-                    result = r.Content
-                }
+                ["name"] = r.ToolName ?? "",
+                ["response"] = new { result = r.Content }
+            };
+            if (r.ToolCallId.Length > 0 && !ToolCall.IsGeneratedId(r.ToolCallId))
+            {
+                functionResponse["id"] = r.ToolCallId;
             }
+
+            return new { functionResponse };
         });
 
         return JsonSerializer.Serialize(functionResponses, JsonOptions);
@@ -288,16 +292,20 @@ public sealed class GoogleToolCallParser : IToolCallParser
             arguments = argsElement.GetRawText();
         }
 
-        // Generate an ID since Gemini doesn't provide one
-        var id = $"call_{Guid.NewGuid():N}"[..29];
-
         return new ToolCall
         {
-            Id = id,
+            Id = ReadId(element) ?? ToolCall.NewGeneratedId(),
             Name = nameElement.GetString() ?? string.Empty,
             Arguments = arguments
         };
     }
+
+    /// <summary>The id the matching result has to reference; <c>null</c> when the response gives none.</summary>
+    private static string? ReadId(JsonElement element)
+        => element.TryGetObjectProperty("id", out var id) && id.ValueKind == JsonValueKind.String
+            && id.GetString() is { Length: > 0 } value
+                ? value
+                : null;
 
     /// <summary>
     /// Collects Interactions API function-call steps. An Interaction records its history as a
@@ -352,15 +360,9 @@ public sealed class GoogleToolCallParser : IToolCallParser
             arguments = argsElement.GetRawText();
         }
 
-        // Unlike generateContent, the Interactions API supplies the id that the matching
-        // function_result must reference, so it is preserved rather than generated.
-        var id = element.TryGetObjectProperty("id", out var idElement) && idElement.ValueKind == JsonValueKind.String
-            ? idElement.GetString()
-            : null;
-
         return new ToolCall
         {
-            Id = id ?? $"call_{Guid.NewGuid():N}"[..29],
+            Id = ReadId(element) ?? ToolCall.NewGeneratedId(),
             Name = nameElement.GetString() ?? string.Empty,
             Arguments = arguments
         };

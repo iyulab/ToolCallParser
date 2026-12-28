@@ -107,7 +107,11 @@ Responses-전용 모델(예: gpt-5.4-pro)은 이 형식만 반환한다. (0.4.0�
 ```
 
 - `call_id`가 결과 제출용 참조 id (ToolCall.Id로 매핑, 부재 시 `id` 폴백)
-- custom tools는 `type: "custom_tool_call"` + plain-text arguments — **미지원** (수요 시 추가)
+- custom tools는 `type: "custom_tool_call"` + 글 그대로의 `input` — `ToolCall.CustomInput` 에 글이, `Arguments` 에 `{"input": "…"}` 이 담긴다.
+  Chat Completions 에서는 `tool_calls[].type: "custom"` + `custom.name` / `custom.input` 이고 같게 읽는다
+- 모르는 `tool_calls[].type` 은 `FormatException` 이다 — 빠뜨리면 그 호출에 결과가 돌아가지 않는다
+- 결과: Chat Completions 는 custom 도 `role: "tool"` + `tool_call_id` 로 같다. Responses 의 결과 항목
+  (`function_call_output` / `custom_tool_call_output`)은 `FormatResults` 가 만들지 않는다
 
 #### 레거시 형식 (function_call)
 
@@ -326,6 +330,7 @@ var payload = parser.FormatResults(results, GoogleSurface.Interactions);
   "parts": [{
     "functionResponse": {
       "name": "get_weather",
+      "id": "call_8247562144084677275",
       "response": {
         "result": "Temperature: 25°C, Cloudy"
       }
@@ -333,6 +338,9 @@ var payload = parser.FormatResults(results, GoogleSurface.Interactions);
   }]
 }
 ```
+
+`id` 는 응답의 `functionCall.id` 그대로다. 같은 도구를 두 번 부른 응답에 id 없이 결과를 보내면 Gemini 는 순서로 짝을 맞춘다 —
+순서가 다르면 결과가 뒤바뀐다. 응답에 id 가 없어서 여기서 만든 id(`ToolCall.HasGeneratedId`)는 보내지 않는다.
 
 ---
 

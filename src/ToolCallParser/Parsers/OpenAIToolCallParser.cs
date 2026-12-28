@@ -4,7 +4,8 @@ namespace ToolCallParser.Parsers;
 
 /// <summary>
 /// Parser for OpenAI-style tool calls.
-/// Handles both the new tool_calls format and legacy function_call format.
+/// Handles <c>tool_calls</c> (function and custom tools), the legacy <c>function_call</c>, and the Responses API's
+/// <c>function_call</c> and <c>custom_tool_call</c> output items.
 /// </summary>
 public sealed class OpenAIToolCallParser : IToolCallParser
 {
@@ -46,7 +47,7 @@ public sealed class OpenAIToolCallParser : IToolCallParser
             }
         }
 
-        // Responses API: output[] items (or a bare item) with type == "function_call"
+        // Responses API: output[] items (or a bare item) that call a tool
         if (HasResponsesFunctionCallItems(element))
         {
             return true;
@@ -102,7 +103,7 @@ public sealed class OpenAIToolCallParser : IToolCallParser
             }
         }
 
-        // Responses API: output[] items with type == "function_call"
+        // Responses API: output[] items that call a tool
         ParseResponsesFunctionCallItems(element, results);
 
         return results;
@@ -126,7 +127,7 @@ public sealed class OpenAIToolCallParser : IToolCallParser
     public bool HasToolCalls(JsonElement element)
     {
         return TryGetToolCallsElement(element, out var toolCalls, out var isDelta)
-                && toolCalls.EnumerateArray().Any(c => !isDelta || IsCompleteDeltaCall(c))
+                && toolCalls.EnumerateArray().Any(c => isDelta ? IsCompleteDeltaCall(c) : IsToolCall(c))
             || TryGetFunctionCallElement(element, out _)
             || HasResponsesFunctionCallItems(element);
     }
@@ -217,24 +218,56 @@ public sealed class OpenAIToolCallParser : IToolCallParser
         return false;
     }
 
+    /// <summary>
+    /// Whether <see cref="ParseToolCall"/> has something to say about the entry: a function or custom call with a name, or
+    /// a call of a type this parser does not know.
+    /// </summary>
+    private static bool IsToolCall(JsonElement element)
+        => TryGetNamed(element, "function", out _, out _)
+            || TryGetNamed(element, "custom", out _, out _)
+            || IsUnknownCallType(element, out _);
+
+    private static bool TryGetNamed(JsonElement element, string property, out JsonElement owner, out string name)
+    {
+        name = string.Empty;
+        if (!element.TryGetObjectProperty(property, out owner)
+            || !owner.TryGetObjectProperty("name", out var nameElement) || nameElement.ValueKind != JsonValueKind.String)
+        {
+            return false;
+        }
+
+        name = nameElement.GetString()!;
+        return true;
+    }
+
+    private static bool IsUnknownCallType(JsonElement element, out string type)
+    {
+        type = element.TryGetObjectProperty("type", out var typeElement) && typeElement.ValueKind == JsonValueKind.String
+            ? typeElement.GetString()!
+            : string.Empty;
+        return type is not ("" or "function" or "custom");
+    }
+
+    /// <exception cref="FormatException">The entry is a call of a type this parser does not know. Leaving it out would
+    /// leave the caller with a call that never gets a result.</exception>
     private static ToolCall? ParseToolCall(JsonElement element)
     {
-        if (!element.TryGetObjectProperty("function", out var functionElement))
-        {
-            return null;
-        }
-
-        if (!functionElement.TryGetObjectProperty("name", out var nameElement) || nameElement.ValueKind != JsonValueKind.String)
-        {
-            return null;
-        }
-
-        var name = nameElement.GetString()!;
-
         // Ollama's native /api/chat gives no id; a call without one is still a call.
         var id = element.TryGetObjectProperty("id", out var idElement) && idElement.ValueKind == JsonValueKind.String
             ? idElement.GetString()!
-            : NewCallId();
+            : ToolCall.NewGeneratedId();
+
+        if (TryGetNamed(element, "custom", out var customElement, out var customName))
+        {
+            return CustomCall(id, customName, customElement);
+        }
+
+        if (!TryGetNamed(element, "function", out var functionElement, out var name))
+        {
+            return IsUnknownCallType(element, out var type)
+                ? throw new FormatException($"Tool call '{id}' has the type '{type}', which is not supported.")
+                : null;
+        }
 
         return new ToolCall
         {
@@ -244,10 +277,27 @@ public sealed class OpenAIToolCallParser : IToolCallParser
         };
     }
 
+    /// <summary>A call of a custom tool: its input is plain text, which <see cref="ToolCall.Arguments"/> wraps in an object.</summary>
+    private static ToolCall CustomCall(string id, string name, JsonElement owner)
+    {
+        var input = owner.TryGetObjectProperty("input", out var inputElement) && inputElement.ValueKind == JsonValueKind.String
+            ? inputElement.GetString()!
+            : string.Empty;
+
+        return new ToolCall
+        {
+            Id = id,
+            Name = name,
+            Arguments = JsonSerializer.Serialize(new { input }, JsonOptions),
+            CustomInput = input
+        };
+    }
+
     /// <summary>
     /// Whether a streamed <c>tool_calls</c> entry is a whole call: a name and arguments that already read as a JSON
     /// object. A chunk usually carries a fragment — the id and name with <c>arguments: ""</c>, or an arguments fragment
     /// with no name — which is not a call until the stream is accumulated. Some servers send a whole call in one chunk.
+    /// A custom call's text input never shows whether it is whole, so it is not read from a chunk.
     /// </summary>
     private static bool IsCompleteDeltaCall(JsonElement toolCall)
     {
@@ -315,11 +365,9 @@ public sealed class OpenAIToolCallParser : IToolCallParser
         throw new FormatException($"Tool call '{name}' has arguments that are not a JSON object.");
     }
 
-    private static string NewCallId() => $"call_{Guid.NewGuid():N}"[..29];
-
     /// <summary>
     /// Detects Responses API function-call items: either a top-level <c>output</c> array
-    /// containing <c>{"type":"function_call", ...}</c> items, or a bare such item. Models
+    /// containing <c>function_call</c> or <c>custom_tool_call</c> items, or a bare such item. Models
     /// exclusively served through the Responses API (e.g. gpt-5.4-pro) emit this shape
     /// instead of Chat Completions <c>tool_calls</c>.
     /// </summary>
@@ -349,11 +397,13 @@ public sealed class OpenAIToolCallParser : IToolCallParser
         return false;
     }
 
+    private const string CustomToolCallType = "custom_tool_call";
+
     private static bool IsResponsesFunctionCallItem(JsonElement element)
         => element.ValueKind == JsonValueKind.Object
             && element.TryGetObjectProperty("type", out var type)
             && type.ValueKind == JsonValueKind.String
-            && type.GetString() == "function_call"
+            && type.GetString() is ("function_call" or CustomToolCallType)
             && element.TryGetObjectProperty("name", out _);
 
     private static void ParseResponsesFunctionCallItems(JsonElement element, List<ToolCall> results)
@@ -407,9 +457,14 @@ public sealed class OpenAIToolCallParser : IToolCallParser
 
         var name = nameElement.GetString() ?? string.Empty;
 
+        if (element.TryGetObjectProperty("type", out var type) && type.GetString() == CustomToolCallType)
+        {
+            return CustomCall(id ?? ToolCall.NewGeneratedId(), name, element);
+        }
+
         return new ToolCall
         {
-            Id = id ?? NewCallId(),
+            Id = id ?? ToolCall.NewGeneratedId(),
             Name = name,
             // A JSON-encoded string in the Responses API; an already-parsed object is accepted too.
             Arguments = ReadArguments(element, name)
@@ -428,7 +483,7 @@ public sealed class OpenAIToolCallParser : IToolCallParser
         // Legacy function calls carry no id.
         return new ToolCall
         {
-            Id = NewCallId(),
+            Id = ToolCall.NewGeneratedId(),
             Name = name,
             Arguments = ReadArguments(element, name)
         };

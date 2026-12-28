@@ -22,7 +22,9 @@ No registration or configuration is needed — every entry point is a static met
 - **Self-hosted / compatible endpoints** - any OpenAI-compatible server (Ollama, vLLM, LM Studio, LocalAI, TGI, GpuStack, Qwen, …) via `Provider.OpenAICompatible`; Anthropic-compatible endpoints via `Provider.AnthropicCompatible`
 - **Tool calls written as text** - `ToolCallMarkup.Read(text)` reads the calls an open model wrote in its chat template's markup when the serving endpoint's parser missed them — Hermes / Qwen 2.5 `<tool_call>{json}</tool_call>` and Qwen3-Coder `<function=Name><parameter=x>…` (wrapped or not) — as name + arguments, plus the prose before them and where a block the text ends inside begins; `ToolCallMarkup.Scan(text)` tells a streaming reader whether to hold output (`None` / `Partial` / `Found`)
 - **Typed argument access** - `ToolCall.GetArgument<T>(name)`, `GetArguments<T>()` (property names match case-insensitively by default — `ToolCall.DefaultArgumentOptions`), `HasArgument(name)`, `GetArgumentsAsJson()`
-- **One answer per input** - detection, `HasToolCalls` and `Parse` agree: text that is not JSON (a plain-text answer) has no tool calls; a call whose arguments are not a JSON object throws `FormatException` naming the tool; a streaming chunk (`choices[].delta`) counts only for calls complete within it — accumulate the stream first
+- **Custom tools** - a call of an OpenAI custom tool, whose input is plain text, has the text in `ToolCall.CustomInput` (and as `{"input": "…"}` in `Arguments`)
+- **Call ids** - `ToolCall.Id` is the provider's id, sent back by `FormatResults`; `ToolCall.HasGeneratedId` says that the response carried none and the id was made here (for Gemini such an id is not sent)
+- **One answer per input** - detection, `HasToolCalls` and `Parse` agree: text that is not JSON (a plain-text answer) has no tool calls; a call whose arguments are not a JSON object throws `FormatException` naming the tool, and so does a call of a type the library does not know; a streaming chunk (`choices[].delta`) counts only for calls complete within it — accumulate the stream first
 - **Result formatting** - `IToolCallParser.FormatResults(IEnumerable<ToolCallResult>)` with `ToolCallResult.Success(...)` / `Failure(...)`; for Gemini's Interactions surface use `GoogleToolCallParser.FormatResults(results, GoogleSurface.Interactions)`
 - **Format categories** - `Provider.GetFormat()`, `IsOpenAICompatible()`, `IsAnthropicCompatible()`, `GetDocumentationUrl()`; `ToolCallParserFactory.GetRegisteredProviders()` / `GetOpenAICompatibleProviders()` list what the factory serves
 - **Extensible** - implement `IToolCallParser` (override `CanParse` to control recognition; it defaults to `HasToolCalls`) and call it directly — the factory is a fixed set, not a registry
@@ -93,7 +95,7 @@ var cohereParser = ToolCallParserFactory.GetParser(Provider.Cohere);
 
 | Provider | Format | Documentation |
 |----------|--------|---------------|
-| OpenAI | `tool_calls` (Chat Completions) + `function_call` output items (Responses API) | [docs](https://developers.openai.com/api/docs/guides/function-calling) |
+| OpenAI | `tool_calls` (Chat Completions) + `function_call` / `custom_tool_call` output items (Responses API) | [docs](https://developers.openai.com/api/docs/guides/function-calling) |
 | Azure OpenAI | OpenAI-compatible | [docs](https://learn.microsoft.com/azure/ai-services/openai/) |
 | Anthropic (Claude) | `tool_use` blocks | [docs](https://docs.anthropic.com/en/docs/build-with-claude/tool-use) |
 | Google Gemini | `functionCall` parts (generateContent) + `function_call` steps (Interactions API) | [docs](https://ai.google.dev/gemini-api/docs/function-calling) |
@@ -183,7 +185,8 @@ var docUrl = provider.GetDocumentationUrl();
       "parts": [{
         "functionCall": {
           "name": "get_weather",
-          "args": {"location": "London"}
+          "args": {"location": "London"},
+          "id": "call_8247562144084677275"
         }
       }]
     }
